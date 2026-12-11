@@ -1,34 +1,33 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed } from 'vue'
+import { MotionConfig } from 'motion-v'
 import { useLifeStore } from '@/stores/life'
-import TabBar from '@/components/TabBar.vue'
-import TodayView from '@/views/TodayView.vue'
-import HeatmapView from '@/views/HeatmapView.vue'
-import SettingsView from '@/views/SettingsView.vue'
+import { useUiStore } from '@/stores/ui'
+import AppShell from '@/components/layout/AppShell.vue'
+import ToastHost from '@/components/ui/ToastHost.vue'
 
 const store = useLifeStore()
-const tab = ref('today')
+const ui = useUiStore()
 
-onMounted(() => store.init())
+const ready = computed(() => store.ready && ui.ready)
 </script>
 
 <template>
-  <main v-if="store.ready">
-    <!-- keep-alive 保留各页滚动位置与状态 -->
-    <KeepAlive>
-      <TodayView v-if="tab === 'today'" />
-      <HeatmapView v-else-if="tab === 'heatmap'" @go-today="tab = 'today'" />
-      <SettingsView v-else />
-    </KeepAlive>
-    <TabBar v-model="tab" />
-  </main>
-  <div v-else class="boot dim">加载中…</div>
+  <MotionConfig :reduced-motion="ui.reduceMotion ? 'always' : 'user'">
+    <AppShell v-if="ready">
+      <RouterView />
+    </AppShell>
+    <div v-else class="boot">加载中…</div>
+    <ToastHost />
+  </MotionConfig>
 </template>
 
 <style scoped>
 .boot {
   display: grid;
   place-items: center;
-  height: 100dvh;
+  min-height: 100dvh;
+  color: var(--text-3);
+  font-size: 14px;
 }
 </style>

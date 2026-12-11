@@ -1,286 +1,187 @@
 <script setup>
-import { computed, onActivated, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useLifeStore } from '@/stores/life'
+import { useUiStore } from '@/stores/ui'
 import { entriesInRange, daysInRange } from '@/db/repo'
-import { buildHeatmapGrid, todayKey, formatCN } from '@/utils/date'
-import { INTENSITY_COLORS, EMPTY_CELL_COLOR, ENERGY_LABELS } from '@/constants'
+import { buildHeatmapGrid, todayKey } from '@/utils/date'
+import { groupByDate, streakStats } from '@/utils/heatmap'
+import { useCountUp } from '@/composables/useCountUp'
+import FilterBar from '@/components/heatmap/FilterBar.vue'
+import HeatmapGrid from '@/components/heatmap/HeatmapGrid.vue'
+import DaySheet from '@/components/heatmap/DaySheet.vue'
+import Legend from '@/components/heatmap/Legend.vue'
+import SegmentedControl from '@/components/ui/SegmentedControl.vue'
 
-const emit = defineEmits(['goToday'])
 const store = useLifeStore()
+const ui = useUiStore()
 
 const WEEKS = 53
-const filterHobbyId = ref('all') // 'all' | hobbyId
+const endKey = todayKey()
+const filterId = ref('all')
 const entries = ref([])
 const days = ref([])
-const selectedCell = ref(null) // { key, items: [{hobby, intensity}], energy }
+const selectedKey = ref('')
+const sheetOpen = ref(false)
+const scroller = ref(null)
 
-const grid = computed(() => buildHeatmapGrid(todayKey(), WEEKS))
-
-/** Map<date, entry[]> / Map<date, energy> */
-const byDate = computed(() => {
-  const map = new Map()
-  for (const e of entries.value) {
-    if (filterHobbyId.value !== 'all' && e.hobbyId !== filterHobbyId.value) continue
-    if (!map.has(e.date)) map.set(e.date, [])
-    map.get(e.date).push(e)
-  }
-  return map
-})
-const energyByDate = computed(() => new Map(days.value.map((d) => [d.date, d.energy])))
 const hobbyById = computed(() => new Map(store.hobbies.map((h) => [h.id, h])))
+const byDate = computed(() => groupByDate(entries.value, filterId.value))
+const energyByDate = computed(() => new Map(days.value.map((d) => [d.date, d.energy])))
 
-/** 单元格颜色：单爱好=四级绿；总图=当日最高强度（M2 起 3D 分层呈现各爱好） */
-function cellColor(key) {
-  const items = byDate.value.get(key)
-  if (!items?.length) return EMPTY_CELL_COLOR
-  const max = Math.max(...items.map((e) => e.intensity))
-  if (filterHobbyId.value !== 'all') return INTENSITY_COLORS[max - 1]
-  // 总图用主导（最高强度）爱好的颜色，强度决定亮度
-  const top = items.reduce((a, b) => (b.intensity > a.intensity ? b : a))
-  const color = hobbyById.value.get(top.hobbyId)?.color ?? INTENSITY_COLORS[max - 1]
-  return mixWithBlack(color, 0.25 + 0.25 * (max - 1))
-}
+const stats = computed(() => streakStats([...byDate.value.keys()], endKey))
+const activeDays = useCountUp(computed(() => stats.value.activeDays), { reduced: ui.reduceMotion })
+const currentStreak = useCountUp(computed(() => stats.value.current), { reduced: ui.reduceMotion })
+const longestStreak = useCountUp(computed(() => stats.value.longest), { reduced: ui.reduceMotion })
 
-function mixWithBlack(hex, ratio) {
-  const n = parseInt(hex.slice(1), 16)
-  const r = Math.round(((n >> 16) & 255) * ratio)
-  const g = Math.round(((n >> 8) & 255) * ratio)
-  const b = Math.round((n & 255) * ratio)
-  return `rgb(${r},${g},${b})`
-}
+const paletteOptions = [
+  { value: 'green', label: '经典绿' },
+  { value: 'hobby', label: '爱好色' },
+]
+
+const filterHobby = computed(() => (filterId.value === 'all' ? null : hobbyById.value.get(filterId.value)))
+
+const sheetItems = computed(() =>
+  (byDate.value.get(selectedKey.value) ?? []).map((e) => ({
+    hobby: hobbyById.value.get(e.hobbyId),
+    intensity: e.intensity,
+    photoId: e.photoId,
+  })),
+)
 
 async function load() {
-  const end = todayKey()
-  const start = grid.value.weeks[0][0].key
+  const { weeks } = buildHeatmapGrid(endKey, WEEKS)
+  const start = weeks[0][0].key
   ;[entries.value, days.value] = await Promise.all([
-    entriesInRange(start, end),
-    daysInRange(start, end),
+    entriesInRange(start, endKey),
+    daysInRange(start, endKey),
   ])
 }
 
-function pickCell(cell) {
-  if (!cell.inRange) return
-  const items = (byDate.value.get(cell.key) ?? []).map((e) => ({
-    hobby: hobbyById.value.get(e.hobbyId),
-    intensity: e.intensity,
-  }))
-  selectedCell.value = {
-    key: cell.key,
-    items,
-    energy: energyByDate.value.get(cell.key) ?? null,
-  }
-}
+onMounted(async () => {
+  await load()
+  // 窄屏默认滚到最右（最近）
+  requestAnimationFrame(() => {
+    if (scroller.value) scroller.value.scrollLeft = scroller.value.scrollWidth
+  })
+})
 
-const totalCount = computed(() => byDate.value.size)
-
-onActivated(load)
 watch(() => store.hobbies.length, load)
+watch(() => store.hobbies.map((h) => h.color + h.icon).join(), load)
+
+function pick(key) {
+  selectedKey.value = key
+  sheetOpen.value = true
+}
 </script>
 
 <template>
-  <section class="page">
+  <section class="page heat-page">
     <h1 class="page-title">热力图</h1>
 
+    <FilterBar v-model="filterId" :hobbies="store.hobbies" />
+
     <div class="toolbar">
-      <select v-model="filterHobbyId">
-        <option value="all">全部爱好</option>
-        <option v-for="h in store.hobbies" :key="h.id" :value="h.id">
-          {{ h.emoji }} {{ h.name }}
-        </option>
-      </select>
-      <span class="dim count">过去一年 {{ totalCount }} 天有记录</span>
+      <SegmentedControl
+        v-if="filterId === 'all'"
+        v-model="ui.heatPalette"
+        :options="paletteOptions"
+        layout-id="heat-palette"
+        @update:model-value="ui.setHeatPalette($event)"
+      />
+      <span v-else class="dim hint">单爱好视图使用该爱好的色阶</span>
     </div>
 
-    <div class="card heatmap-card">
-      <div class="scroll">
-        <div class="grid-wrap">
-          <!-- 月份标签 -->
-          <div class="months">
-            <span
-              v-for="m in grid.monthLabels"
-              :key="m.col"
-              class="month"
-              :style="{ left: m.col * 13 + 'px' }"
-              >{{ m.label }}</span
-            >
-          </div>
-          <div class="body">
-            <div class="weekdays dim">
-              <span>一</span><span /><span>三</span><span /><span>五</span><span /><span />
-            </div>
-            <div class="weeks">
-              <div v-for="(week, w) in grid.weeks" :key="w" class="week">
-                <button
-                  v-for="cell in week"
-                  :key="cell.key"
-                  class="cell"
-                  :style="{ background: cell.inRange ? cellColor(cell.key) : 'transparent' }"
-                  :disabled="!cell.inRange"
-                  :aria-label="cell.key"
-                  @click="pickCell(cell)"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
+    <div class="card heat-card">
+      <div ref="scroller" class="scroll-x scroller">
+        <HeatmapGrid
+          :by-date="byDate"
+          :hobby-by-id="hobbyById"
+          :filter-id="filterId"
+          :palette="ui.heatPalette"
+          :theme="ui.resolvedTheme"
+          :end-key="endKey"
+          :selected-key="selectedKey"
+          @pick="pick"
+        />
       </div>
-      <div class="legend dim">
-        <span>少</span>
-        <i :style="{ background: EMPTY_CELL_COLOR }" />
-        <i v-for="c in INTENSITY_COLORS" :key="c" :style="{ background: c }" />
-        <span>多</span>
+      <Legend
+        :mode="filterId === 'all' && ui.heatPalette === 'hobby' ? 'segments' : 'ramp'"
+        :color="filterHobby?.color ?? '#39d353'"
+        :theme="ui.resolvedTheme"
+      />
+    </div>
+
+    <!-- 摘要行：不是统计面板，只是三个小数字 -->
+    <div class="stats">
+      <div class="stat card">
+        <b class="num">{{ activeDays }}</b>
+        <span class="dim">活跃天数</span>
+      </div>
+      <div class="stat card">
+        <b class="num">{{ currentStreak }}</b>
+        <span class="dim">当前连续</span>
+      </div>
+      <div class="stat card">
+        <b class="num">{{ longestStreak }}</b>
+        <span class="dim">最长连续</span>
       </div>
     </div>
 
-    <!-- 点格子弹出当日摘要 -->
-    <div v-if="selectedCell" class="card day-card">
-      <div class="day-head">
-        <b>{{ formatCN(selectedCell.key) }}</b>
-        <span v-if="selectedCell.energy" class="dim">
-          状态：{{ ENERGY_LABELS[selectedCell.energy] }}
-        </span>
-        <button class="dim close" @click="selectedCell = null">✕</button>
-      </div>
-      <ul v-if="selectedCell.items.length" class="day-list">
-        <li v-for="(it, i) in selectedCell.items" :key="i">
-          <span>{{ it.hobby?.emoji }} {{ it.hobby?.name ?? '已删除爱好' }}</span>
-          <span class="dim">{{ '●'.repeat(it.intensity) }}{{ '○'.repeat(4 - it.intensity) }}</span>
-        </li>
-      </ul>
-      <p v-else class="dim">这天没有记录。</p>
-      <button class="btn btn-primary go" @click="emit('goToday')">去打卡页补记 →</button>
-    </div>
+    <!-- M2: <Heatmap3D v-if="mode === '3d'" /> 2D/3D 切换挂载点（未实现） -->
 
-    <p class="dim note">3D 城市视图将在 M2 上线，这里先看平面版。</p>
+    <DaySheet
+      :open="sheetOpen"
+      :date-key="selectedKey"
+      :items="sheetItems"
+      :energy="energyByDate.get(selectedKey) ?? null"
+      @close="sheetOpen = false"
+    />
   </section>
 </template>
 
 <style scoped>
+.heat-page {
+  display: flex;
+  flex-direction: column;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: var(--s-3);
 }
 
-.count {
+.hint {
   font-size: 12px;
 }
 
-.heatmap-card {
-  padding: 12px;
+.heat-card {
+  padding: var(--s-3);
 }
 
-.scroll {
-  overflow-x: auto;
+.scroller {
   padding-bottom: 4px;
 }
 
-.grid-wrap {
-  width: max-content;
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--s-2);
+  margin-top: var(--s-3);
 }
 
-.months {
-  position: relative;
-  height: 16px;
-  margin-left: 20px;
-  font-size: 10px;
-  color: var(--text-dim);
-}
-
-.month {
-  position: absolute;
-  top: 0;
-}
-
-.body {
-  display: flex;
-  gap: 6px;
-}
-
-.weekdays {
+.stat {
   display: flex;
   flex-direction: column;
-  font-size: 9px;
-  width: 14px;
-}
-
-.weekdays span {
-  height: 13px;
-  line-height: 11px;
-}
-
-.weeks {
-  display: flex;
-  gap: 2px;
-}
-
-.week {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cell {
-  width: 11px;
-  height: 11px;
-  border-radius: 2.5px;
-  padding: 0;
-}
-
-.legend {
-  display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
-  font-size: 10px;
-  margin-top: 8px;
-}
-
-.legend i {
-  width: 11px;
-  height: 11px;
-  border-radius: 2.5px;
-}
-
-.day-card {
-  margin-top: 12px;
-}
-
-.day-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.close {
-  margin-left: auto;
-}
-
-.day-list {
-  list-style: none;
-  margin: 0 0 10px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.day-list li {
-  display: flex;
-  justify-content: space-between;
-  font-size: 14px;
-}
-
-.go {
-  width: 100%;
-}
-
-.note {
+  gap: 2px;
+  padding: var(--s-3) var(--s-2);
   font-size: 12px;
-  text-align: center;
-  margin-top: 16px;
+}
+
+.stat b {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 </style>

@@ -45,11 +45,44 @@ export function weekStart(key) {
   return addDays(key, -weekdayIndex(key))
 }
 
+/** key 所在周的 7 个 key（周一 → 周日） */
+export function weekDays(key) {
+  const monday = weekStart(key)
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+}
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/** 是否为真实存在的 'YYYY-MM-DD'（拒绝 2026-02-30 这类） */
+export function isDateKey(key) {
+  if (typeof key !== 'string' || !DATE_KEY_RE.test(key)) return false
+  const [y, m, d] = key.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d
+}
+
+/** 路由参数是否可用：合法且不晚于今天 */
+export function isValidRouteDate(key) {
+  return isDateKey(key) && key <= todayKey()
+}
+
+/** 把任意输入夹到 [.., 今天]，非法输入回落到今天 */
+export function clampDateKey(key) {
+  if (!isDateKey(key)) return todayKey()
+  return key > todayKey() ? todayKey() : key
+}
+
 /** '2026-12-11' -> '12月11日 周五' */
 export function formatCN(key) {
   const d = fromKey(key)
   const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   return `${d.getMonth() + 1}月${d.getDate()}日 ${names[d.getDay()]}`
+}
+
+/** '2026-12-11' -> '12/11' */
+export function formatShort(key) {
+  const d = fromKey(key)
+  return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
 /** 相对今天的友好标签 */
