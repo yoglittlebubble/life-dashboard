@@ -1,0 +1,19 @@
+{
+  "name": "热力生活 · Life Dashboard",
+  "short_name": "热力生活",
+  "description": "像 GitHub 贡献图一样记录兴趣爱好的离线热力表",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
