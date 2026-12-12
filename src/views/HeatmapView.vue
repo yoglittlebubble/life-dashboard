@@ -8,6 +8,7 @@ import { groupByDate, streakStats } from '@/utils/heatmap'
 import { useCountUp } from '@/composables/useCountUp'
 import FilterBar from '@/components/heatmap/FilterBar.vue'
 import HeatmapGrid from '@/components/heatmap/HeatmapGrid.vue'
+import Heatmap3D from '@/components/heatmap/Heatmap3D.vue'
 import DaySheet from '@/components/heatmap/DaySheet.vue'
 import Legend from '@/components/heatmap/Legend.vue'
 import SegmentedControl from '@/components/ui/SegmentedControl.vue'
@@ -36,6 +37,13 @@ const longestStreak = useCountUp(computed(() => stats.value.longest), { reduced:
 const paletteOptions = [
   { value: 'green', label: '经典绿' },
   { value: 'hobby', label: '爱好色' },
+]
+
+// 2D / 3D 视图切换：3D 用同一份数据画等距柱子
+const viewMode = ref('2d')
+const viewOptions = [
+  { value: '2d', label: '平面' },
+  { value: '3d', label: '3D' },
 ]
 
 const filterHobby = computed(() => (filterId.value === 'all' ? null : hobbyById.value.get(filterId.value)))
@@ -89,10 +97,16 @@ function pick(key) {
         @update:model-value="ui.setHeatPalette($event)"
       />
       <span v-else class="dim hint">单爱好视图使用该爱好的色阶</span>
+      <SegmentedControl
+        v-model="viewMode"
+        class="view-switch"
+        :options="viewOptions"
+        layout-id="heat-view"
+      />
     </div>
 
     <div class="card heat-card">
-      <div ref="scroller" class="scroll-x scroller">
+      <div v-if="viewMode === '2d'" ref="scroller" class="scroll-x scroller">
         <HeatmapGrid
           :by-date="byDate"
           :hobby-by-id="hobbyById"
@@ -104,7 +118,22 @@ function pick(key) {
           @pick="pick"
         />
       </div>
+      <Heatmap3D
+        v-else
+        :by-date="byDate"
+        :hobby-by-id="hobbyById"
+        :hobby-count="store.hobbies.length"
+        :filter-id="filterId"
+        :palette="ui.heatPalette"
+        :theme="ui.resolvedTheme"
+        :end-key="endKey"
+        :selected-key="selectedKey"
+        :reduced="ui.reduceMotion"
+        @pick="pick"
+      />
+      <!-- 四级色阶图例只描述平面格子；3D 的含义见画布下方的说明 -->
       <Legend
+        v-if="viewMode === '2d'"
         :mode="filterId === 'all' && ui.heatPalette === 'hobby' ? 'segments' : 'ramp'"
         :color="filterHobby?.color ?? '#39d353'"
         :theme="ui.resolvedTheme"
@@ -127,8 +156,6 @@ function pick(key) {
       </div>
     </div>
 
-    <!-- M2: <Heatmap3D v-if="mode === '3d'" /> 2D/3D 切换挂载点（未实现） -->
-
     <DaySheet
       :open="sheetOpen"
       :date-key="selectedKey"
@@ -148,7 +175,13 @@ function pick(key) {
 .toolbar {
   display: flex;
   align-items: center;
+  gap: var(--s-2);
   margin-bottom: var(--s-3);
+}
+
+.view-switch {
+  margin-left: auto;
+  flex: 0 0 auto;
 }
 
 .hint {

@@ -1,6 +1,7 @@
 <script setup>
 import { motion } from 'motion-v'
 import IconTile from '@/components/ui/IconTile.vue'
+import { useDragScroll } from '@/composables/useDragScroll'
 import Grid3x3 from 'lucide-vue-next/dist/esm/icons/grid-3x3.js'
 
 defineProps({
@@ -8,10 +9,24 @@ defineProps({
   modelValue: { type: String, default: 'all' },
 })
 const emit = defineEmits(['update:modelValue'])
+
+// 滚动条是隐藏的：桌面端必须靠按住拖动才能横向移动这一栏
+const { el, dragging, onPointerDown, onPointerMove, onPointerUp, onClickCapture } = useDragScroll()
 </script>
 
 <template>
-  <div class="filters scroll-x" role="tablist" aria-label="按爱好筛选">
+  <div
+    ref="el"
+    class="filters scroll-x"
+    :class="{ dragging }"
+    role="tablist"
+    aria-label="按爱好筛选"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @click.capture="onClickCapture"
+  >
     <button
       type="button"
       class="chip"
@@ -60,6 +75,13 @@ const emit = defineEmits(['update:modelValue'])
   display: flex;
   gap: var(--s-2);
   padding: 2px 0 var(--s-3);
+  /* 整栏可拖拽：chip 铺满容器，grab 光标比 pointer 更能说明「按住能拖」 */
+  cursor: grab;
+}
+
+.filters.dragging,
+.filters.dragging .chip {
+  cursor: grabbing;
 }
 
 .chip {
