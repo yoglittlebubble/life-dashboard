@@ -68,7 +68,9 @@ const routes = [
 ]
 
 export const router = createRouter({
-  history: ROUTER_MODE === 'hash' ? createWebHashHistory() : createWebHistory(),
+  // 传 BASE_URL：部署到子路径（如 GitHub Pages 的 /<repo>/）时路由才能正确剥离前缀
+  history:
+    ROUTER_MODE === 'hash' ? createWebHashHistory() : createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior(_to, _from, saved) {
     return saved ?? { top: 0 }
